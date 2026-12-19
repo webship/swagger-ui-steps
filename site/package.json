@@ -1,0 +1,12 @@
+{
+  "name": "webship-api-docs-demo",
+  "private": true,
+  "description": "The API docs demo of @webship-js/swagger-ui-steps: the docs page (swagger-ui-dist) for two small made-up APIs.",
+  "license": "MIT",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "swagger-ui-dist": "^5.36.0"
+  }
+}
