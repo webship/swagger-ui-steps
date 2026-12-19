@@ -1,0 +1,79 @@
+{
+  "name": "@webship-js/swagger-ui-steps",
+  "version": "2.0.0",
+  "description": "Cucumber step definitions for the API docs page most OpenAPI services serve (Swagger UI), a plugin for webship-js (Playwright and Cucumber): the definition menu and the address box, the operations by tag and the filter, expanding an operation, Try it out with parameters and a request body, Execute and the response code, body and headers, Authorize with an API key, a bearer token or a username and password, and logout, the schemas, the server menu and its variables, and deep links. It adds the docs page side to webship-js's own API steps.",
+  "main": "tests/step-definitions/swagger-ui-defaults.js",
+  "files": [
+    "tests/step-definitions/",
+    "tests/features/",
+    "tests/fixtures/",
+    "site/server.js",
+    "site/package.json",
+    "site/openapi/",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "cucumber-js --config cucumber.js",
+    "test:dry": "cucumber-js --config cucumber.js --dry-run",
+    "test:examples": "node tests/check-examples.js",
+    "test:paths": "node tests/check-paths.js",
+    "test:must-fail": "node tests/check-must-fail.js",
+    "test:chromium": "BROWSER=chromium cucumber-js --config cucumber.js",
+    "test:firefox": "BROWSER=firefox cucumber-js --config cucumber.js",
+    "test:webkit": "BROWSER=webkit cucumber-js --config cucumber.js",
+    "test:headed": "HEADLESS=false cucumber-js --config cucumber.js",
+    "generate-reports": "generate-reports",
+    "test:fast": "SLOW_MO=0 cucumber-js --config cucumber.js",
+    "demo": "node site/server.js"
+  },
+  "keywords": [
+    "webship-js",
+    "swagger-ui",
+    "swagger",
+    "openapi",
+    "api-docs",
+    "api-documentation",
+    "try-it-out",
+    "rest-api",
+    "api-testing",
+    "cucumber",
+    "cucumber-js",
+    "playwright",
+    "bdd",
+    "gherkin",
+    "step-definitions",
+    "e2e-testing"
+  ],
+  "author": "Webship.co",
+  "funding": {
+    "type": "individual",
+    "url": "https://webship.co/sponsor"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/webship/swagger-ui-steps.git"
+  },
+  "bugs": {
+    "url": "https://github.com/webship/swagger-ui-steps/issues"
+  },
+  "homepage": "https://github.com/webship/swagger-ui-steps#readme",
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">= 24.0"
+  },
+  "peerDependencies": {
+    "webship-js": "^2.0.21"
+  },
+  "devDependencies": {
+    "swagger-ui-dist": "^5.36.0",
+    "tsx": "^4.23.0",
+    "webship-js": "^2.0.21"
+  },
+  "overrides": {
+    "@cucumber/cucumber": "^12"
+  }
+}
