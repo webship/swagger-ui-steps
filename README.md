@@ -139,6 +139,8 @@ module.exports = {
       // The API docs page: its path on the site ("/docs", "/swagger-ui/" on many services), and how long a step waits
       // for it (seconds).
       apiDocs: { path: process.env.API_DOCS_PATH || '/', wait: 20 },
+      // The ceilings of webship-js's waitBudget (milliseconds): lookup for what follows at once, page when apiDocs.wait is unset.
+      timeouts: { lookup: 5000, step: 10000, page: 30000 },
       // The waits webship-js adds around each page, scenario and step (milliseconds).
       minWaitTime: { page: 3000, before_scenario: 0, after_scenario: 0, before_step: 0, after_step: 0 },
       // The accounts of the API, by handle: the demo's keys and tokens are made up.
@@ -289,7 +291,12 @@ code should be 200`); text on the page and its address too (`I should see "..."`
 | Key | Default | What it does |
 | --- | --- | --- |
 | `path` | `API_DOCS_PATH`, else `/` | Where the site serves its docs page (`/docs`, `/swagger-ui/index.html`, …). |
-| `wait` | 20 | How long a step waits for the page, a response or a dialog (seconds). |
+| `wait` | `timeouts.page` (30 s) | How long a step waits for the page, a response or a dialog (seconds). This repository's `cucumber.js` sets 20 (`API_DOCS_WAIT`). |
+
+`worldParameters.timeouts` (webship-js's `waitBudget`, milliseconds; `WEBSHIP_WAIT_LOOKUP`, `_STEP` and `_PAGE` win):
+`lookup` (5 s) is how long a step looks again for what follows at once (the filter narrowing the list, the error box,
+the deep link) and how long a click or a field is looked for; `page` (30 s) is the wait when `apiDocs.wait` is unset.
+No step sleeps or waits on a time written in its code.
 
 ## Accounts
 

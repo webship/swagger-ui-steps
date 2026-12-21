@@ -8,7 +8,9 @@
 const path = require('path');
 const fs = require('fs');
 const { When, Then } = require('@cucumber/cucumber');
-const { friendly } = require('webship-js/tests/step-definitions/webship');
+const {
+  friendly, isTimeout, clickLocator, fillLocator, ifShown,
+} = require('webship-js/tests/step-definitions/webship');
 const h = require('./swagger-ui-helpers');
 
 /**
@@ -26,14 +28,10 @@ Then(/^the operation "([^"]*)" should (not )?be listed$/, async function (name, 
     return;
   }
   await h.ready(this);
-  let ops = [];
-  let hit;
-  for (let i = 0; i < 20; i += 1) {
-    ops = await h.drawnOperations(this);
-    hit = ops.find((op) => h.matches(op, name));
-    if (!hit) return;
-    await this.page.waitForTimeout(100);
-  }
+  const { ok, value } = await h.lookAgain(this, () => h.drawnOperations(this), (all) => !all.some((op) => h.matches(op, name)));
+  if (ok) return;
+  const ops = value || [];
+  const hit = ops.find((op) => h.matches(op, name));
   if (hit) throw friendly({ message: `The API docs list the operation "${h.label(hit)}".`, hint: `They list ${h.listed(ops.map(h.label))}${await h.filterNote(this)}.` });
 });
 
@@ -53,7 +51,7 @@ When(/^(?:I|we) (expand|collapse) the operation "([^"]*)"$/, async function (how
     return;
   }
   const { op, info } = await h.operation(this, name);
-  if (info.open) await op.locator('.opblock-summary-control, .opblock-summary').first().click();
+  if (info.open) await clickLocator(this.page, op.locator('.opblock-summary-control, .opblock-summary').first(), `the summary line of ${h.label(info)}`, { world: this });
   try {
     await op.locator('.opblock-body').first().waitFor({ state: 'detached', timeout: h.waitFor(this) });
   } catch (err) {
@@ -72,9 +70,9 @@ When(/^(?:I|we) (expand|collapse) the operation "([^"]*)"$/, async function (how
  */
 Then(/^the operation "([^"]*)" should be (expanded|collapsed)$/, async function (name, state) {
   let { info } = await h.operation(this, name);
-  for (let i = 0; i < 20 && info.open !== (state === 'expanded'); i += 1) {
-    await this.page.waitForTimeout(100);
-    ({ info } = await h.operation(this, name));
+  if (info.open !== (state === 'expanded')) {
+    const { value } = await h.lookAgain(this, async () => (await h.operation(this, name)).info, (i) => i.open === (state === 'expanded'));
+    if (value) info = value;
   }
   if (info.open !== (state === 'expanded')) {
     throw friendly({ message: `The operation "${h.label(info)}" is ${info.open ? 'expanded' : 'collapsed'}, not ${state}.`, hint: `\`When I ${state === 'expanded' ? 'expand' : 'collapse'} the operation "${h.label(info)}"\`.` });
@@ -178,7 +176,7 @@ async function fill(world, row, value, what) {
   if (!(await field.count())) throw friendly({ message: `The ${what} has no field to type in.`, hint: 'Is Try it out on?' });
   const kind = await field.evaluate((e) => (e.tagName === 'SELECT' ? (e.multiple ? 'multi' : 'select') : 'text'));
   if (kind === 'text') {
-    await field.fill(value);
+    await fillLocator(world.page, field, value, what);
     return;
   }
   const options = await field.locator('option').evaluateAll((os) => os.map((o) => ({ value: o.value, text: o.textContent.trim() })));
@@ -222,7 +220,7 @@ Then(/^the parameter "([^"]*)" should (not )?be marked as (required|invalid)$/, 
     ? await row.locator('.parameter__name.required').count() > 0
     : await row.locator('.invalid').count() > 0;
   if (got === Boolean(not)) {
-    const title = await row.locator('.invalid').first().getAttribute('title').catch(() => '');
+    const title = (await row.locator('.invalid').evaluateAll((els) => els.map((e) => e.getAttribute('title') || '')))[0] || '';
     throw friendly({ message: `The parameter "${name}" is ${got ? '' : 'not '}marked as ${mark}.`, hint: mark === 'invalid' ? `The page marks a parameter invalid after Execute${title ? `; it says "${title}"` : ''}.` : 'The star comes from `required: true` on the parameter.' });
   }
 });
@@ -267,7 +265,7 @@ When(/^(?:I|we) set the request body to:$/, async function (text) {
   const { section } = await bodySection(this);
   const box = section.locator('textarea.body-param__text').first();
   if (!(await box.count())) throw friendly({ message: 'The request body has no text box.', hint: 'A form body has a field each: `When I set the request body field "..." to "..."`; or choose a raw content type first.' });
-  await box.fill(text);
+  await fillLocator(this.page, box, text, 'the request body');
 });
 
 /**
@@ -334,21 +332,19 @@ When(/^(?:I|we) execute the operation(?: "([^"]*)")?$/, async function (name) {
   }
   const { op } = await h.current(this);
   await h.tryOut(this, op);
+  // A response shown before is there already (Try it out is drawn), so a look at once tells whether to clear it.
   const clear = op.locator('.execute-wrapper .btn-clear, .btn-group .btn-clear').first();
   if (await clear.count()) {
-    await clear.click();
-    await op.locator('.live-responses-table').first().waitFor({ state: 'detached', timeout: h.waitFor(this) }).catch(() => {});
+    await clickLocator(this.page, clear, 'Clear', { world: this });
+    await op.locator('.live-responses-table').first().waitFor({ state: 'detached', timeout: h.waitFor(this) });
   }
-  await op.locator('.execute-wrapper .execute, .btn.execute').first().click();
+  await clickLocator(this.page, op.locator('.execute-wrapper .execute, .btn.execute').first(), 'Execute', { world: this });
   try {
-    await op.evaluate((el, ms) => new Promise((resolve, reject) => {
-      const done = () => (el.querySelector('.live-responses-table .response-col_status') && !el.querySelector('.loading-container > .loading')) || el.querySelector('.validation-errors');
-      if (done()) return resolve();
-      const watch = new MutationObserver(() => { if (done()) { watch.disconnect(); resolve(); } });
-      watch.observe(el, { childList: true, subtree: true, attributes: true });
-      setTimeout(() => { watch.disconnect(); reject(new Error(`no response within ${ms / 1000} s`)); }, ms);
-    }), h.waitFor(this));
+    // The server's answer (its status cell) or the page's own refusal, then the spinner gone.
+    await op.locator('.live-responses-table .response-col_status, .validation-errors').first().waitFor({ state: 'attached', timeout: h.waitFor(this) });
+    await op.locator('.loading-container > .loading').first().waitFor({ state: 'detached', timeout: h.waitFor(this) });
   } catch (err) {
+    if (!isTimeout(err)) throw err;
     throw friendly({ message: `The operation "${this.apiDocsOperation}" showed no response after Execute.`, cause: err, hint: 'Is the API server up and reachable from the page (CORS, the chosen server)? The browser console shows the request.' });
   }
 });
@@ -365,7 +361,7 @@ When(/^(?:I|we) execute the operation(?: "([^"]*)")?$/, async function (name) {
  */
 Then(/^the request should be refused with "([^"]*)"$/, async function (want) {
   const { op } = await h.current(this);
-  const text = await op.locator('.validation-errors').first().innerText().catch(() => '');
+  const text = (await op.locator('.validation-errors').allInnerTexts())[0] || '';
   if (!text) throw friendly({ message: `The page did not refuse the request of "${this.apiDocsOperation}".`, hint: 'It shows no validation errors: the request was sent (or Execute was not pressed).' });
   if (!h.holds(text, want)) throw friendly({ message: `The page refused the request, but not with "${want}".`, hint: `It says: ${h.excerpt(text)}` });
 });
@@ -384,11 +380,11 @@ When(/^(?:I|we) (clear the response|cancel trying out the operation)$/, async fu
   if (what === 'clear the response') {
     const clear = op.locator('.btn-clear').first();
     if (!(await clear.count())) throw friendly({ message: `The operation "${this.apiDocsOperation}" shows no response to clear.`, hint: 'Execute it first.' });
-    await clear.click();
+    await clickLocator(this.page, clear, 'Clear', { world: this });
     await op.locator('.live-responses-table').first().waitFor({ state: 'detached', timeout: h.waitFor(this) });
     return;
   }
   const cancel = op.locator('.try-out__btn.cancel').first();
-  if (await cancel.count()) await cancel.click();
+  await ifShown(cancel, this, (shown) => clickLocator(this.page, shown, 'Cancel', { world: this }));
   await op.locator('.try-out__btn:not(.cancel)').first().waitFor({ state: 'visible', timeout: h.waitFor(this) });
 });

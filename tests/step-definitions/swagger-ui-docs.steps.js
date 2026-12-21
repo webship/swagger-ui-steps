@@ -5,17 +5,20 @@
 // deep links. Each step waits for the page's own marks (the title drawn, the spinner gone), never for a fixed time.
 
 const { When, Then } = require('@cucumber/cucumber');
-const { friendly } = require('webship-js/tests/step-definitions/webship');
+const {
+  friendly, gotoUrl, clickLocator, fillLocator,
+} = require('webship-js/tests/step-definitions/webship');
 const h = require('./swagger-ui-helpers');
 
 async function goTo(world, url) {
+  const now = world.page.url();
+  const strip = (u) => String(u).split('#')[0];
+  // webship-js's gotoUrl: friendly errors for a site that is down or a host that is unknown.
+  await gotoUrl(world.page, url);
   try {
-    const now = world.page.url();
-    const strip = (u) => String(u).split('#')[0];
-    await world.page.goto(url, { waitUntil: 'load', timeout: h.waitFor(world) + 10000 });
     // A link that differs only after "#" does not load the page again in the browser; the page reads a deep link when
     // it loads, as it does when a person opens a shared link. So load it again.
-    if (/^https?:/i.test(now) && strip(now) === strip(world.page.url())) await world.page.reload({ waitUntil: 'load' });
+    if (/^https?:/i.test(now) && strip(now) === strip(world.page.url())) await world.page.reload({ waitUntil: 'load', timeout: h.waitFor(world) });
   } catch (err) {
     throw friendly({ message: `The API docs page did not open at ${url}.`, cause: err, hint: 'Is the site up? Set LAUNCH_URL (and worldParameters.apiDocs.path when the docs are not at "/").' });
   }
@@ -61,7 +64,7 @@ When(/^(?:(?:I am|we are) on|(?:I|we) go to) the API docs at "([^"]*)"$/, async 
  */
 Then(/^the API docs (?:should be loaded|have loaded)$/, async function () {
   await h.ready(this);
-  const error = await this.page.locator('.swagger-ui .errors-wrapper').first().innerText().catch(() => '');
+  const error = (await this.page.locator('.swagger-ui .errors-wrapper').allInnerTexts())[0] || '';
   if (error && !(await this.page.locator('.swagger-ui .info .title').count())) {
     throw friendly({ message: 'The API docs page could not load its API description.', hint: `It shows: ${h.excerpt(error)}` });
   }
@@ -131,12 +134,13 @@ When(/^(?:I|we) (?:choose|switch to) the API definition "([^"]*)"$/, async funct
   const options = await select.locator('option').allTextContents().then((l) => l.map(h.clean));
   const option = options.find((o) => h.same(o, name));
   if (!option) throw friendly({ message: `The definition menu has no API "${name}".`, hint: `It offers ${h.listed(options)}.` });
-  const before = await this.page.locator('.swagger-ui .info .title').first().textContent().catch(() => '');
+  const before = (await this.page.locator('.swagger-ui .info .title').allTextContents())[0] || '';
   await select.selectOption({ label: option });
+  // The page draws the other API: a new title once its spinner is gone (the same API keeps its title; h.ready follows).
   await this.page.waitForFunction((b) => {
     const t = document.querySelector('.swagger-ui .info .title');
     return !document.querySelector('.swagger-ui .loading-container > .loading') && t && t.textContent !== b;
-  }, before, { timeout: h.waitFor(this) }).catch(() => {});
+  }, before, { timeout: h.waitFor(this) }).catch(h.timeoutIsFine);
   await h.ready(this);
   this.apiDocsOperation = null;
 });
@@ -152,9 +156,9 @@ When(/^(?:I|we) (?:choose|switch to) the API definition "([^"]*)"$/, async funct
  */
 Then(/^the API definition "([^"]*)" should be chosen$/, async function (name) {
   await h.ready(this);
-  const chosen = await this.page.locator('.swagger-ui .topbar select').first()
-    .evaluate((s) => (s.selectedOptions[0] ? s.selectedOptions[0].textContent : '')).catch(() => null);
-  if (chosen === null) throw friendly({ message: 'The docs page has no definition menu in its top bar.', hint: 'The page shows one API only.' });
+  const chosen = (await this.page.locator('.swagger-ui .topbar select')
+    .evaluateAll((els) => els.map((s) => (s.selectedOptions[0] ? s.selectedOptions[0].textContent : ''))))[0];
+  if (chosen === undefined) throw friendly({ message: 'The docs page has no definition menu in its top bar.', hint: 'The page shows one API only.' });
   if (!h.same(chosen, name)) throw friendly({ message: `The definition menu shows "${h.clean(chosen)}", not "${name}".`, hint: 'Choose it: `When I choose the API definition "..."`.' });
 });
 
@@ -174,14 +178,15 @@ When(/^(?:I|we) (?:load the API description from|explore the API description at)
   if (!(await input.count())) {
     throw friendly({ message: 'The docs page has no address box in its top bar.', hint: 'A page set up with a definition menu (`urls`) shows the menu instead; use `When I choose the API definition "..."`.' });
   }
-  await input.fill(address);
-  const before = await this.page.locator('.swagger-ui .info .title').first().textContent().catch(() => '');
-  await this.page.locator('.swagger-ui .topbar .download-url-button').first().click();
+  await fillLocator(this.page, input, address, 'the address box of the top bar');
+  const before = (await this.page.locator('.swagger-ui .info .title').allTextContents())[0] || '';
+  await clickLocator(this.page, this.page.locator('.swagger-ui .topbar .download-url-button').first(), 'Explore', { world: this });
+  // The page draws the description (a new title) or its error box (the same address keeps its title; h.ready follows).
   await this.page.waitForFunction((b) => {
     if (document.querySelector('.swagger-ui .loading-container > .loading')) return false;
     const t = document.querySelector('.swagger-ui .info .title');
     return Boolean(document.querySelector('.swagger-ui .errors-wrapper')) || (t && t.textContent !== b);
-  }, before, { timeout: h.waitFor(this) }).catch(() => {});
+  }, before, { timeout: h.waitFor(this) }).catch(h.timeoutIsFine);
   await h.ready(this);
   this.apiDocsOperation = null;
 });
@@ -199,13 +204,9 @@ Then(/^the API docs should show the error "([^"]*)"$/, async function (want) {
   await h.ready(this);
   const errorText = () => this.page.evaluate(() => [...document.querySelectorAll('.swagger-ui .loading-container .title, .swagger-ui .errors-wrapper, .swagger-ui .version-pragma')]
     .map((b) => b.textContent).join(' ').replace(/\s+/g, ' ').trim());
-  // The error box comes with the end of loading: look for a short while, not the whole wait.
-  let text = '';
-  for (let i = 0; i < 20; i += 1) {
-    text = await errorText();
-    if (h.holds(text, want)) return;
-    await this.page.waitForTimeout(100);
-  }
+  // The error box comes with the end of loading: look again for the lookup length, not the whole wait.
+  const { ok, value: text } = await h.lookAgain(this, errorText, (t) => h.holds(t, want));
+  if (ok) return;
   throw friendly({ message: `The API docs show no error "${want}".`, hint: text ? `The error box says: ${h.excerpt(text)}` : 'The page shows no error box: the description loaded.' });
 });
 
@@ -239,8 +240,8 @@ When(/^(?:I|we) choose the server "([^"]*)"$/, async function (name) {
  */
 Then(/^the chosen server should be "([^"]*)"$/, async function (want) {
   await h.ready(this);
-  const chosen = await this.page.locator('.swagger-ui .servers select').first()
-    .evaluate((s) => ({ value: s.value, text: s.selectedOptions[0] ? s.selectedOptions[0].textContent : '' })).catch(() => null);
+  const chosen = (await this.page.locator('.swagger-ui .servers select')
+    .evaluateAll((els) => els.map((s) => ({ value: s.value, text: s.selectedOptions[0] ? s.selectedOptions[0].textContent : '' }))))[0];
   if (!chosen) throw friendly({ message: 'The docs page shows no server menu.', hint: 'The API description lists no servers.' });
   if (!(h.same(chosen.value, want) || h.same(chosen.text, want) || h.same(chosen.text.replace(/^.*? - /, ''), want))) {
     throw friendly({ message: `The chosen server is "${h.clean(chosen.text)}", not "${want}".`, hint: 'Choose it: `When I choose the server "..."`.' });
@@ -268,7 +269,7 @@ When(/^(?:I|we) set the server variable "([^"]*)" to "([^"]*)"$/, async function
     if (!values.includes(value)) throw friendly({ message: `The server variable "${name}" cannot be "${value}".`, hint: `It offers ${h.listed(values)}.` });
     await field.selectOption(value);
   } else {
-    await field.fill(value);
+    await fillLocator(this.page, field, value, `the server variable "${name}"`);
   }
 });
 
@@ -285,13 +286,12 @@ When(/^(?:I|we) set the server variable "([^"]*)" to "([^"]*)"$/, async function
 Then(/^the computed server address should be "([^"]*)"$/, async function (want) {
   await h.ready(this);
   const got = async () => {
-    const computed = await this.page.locator('.swagger-ui .servers .computed-url code').first().textContent().catch(() => null);
-    if (computed !== null) return h.clean(computed);
-    return h.clean(await this.page.locator('.swagger-ui .servers select').first().inputValue().catch(() => ''));
+    const computed = await this.page.locator('.swagger-ui .servers .computed-url code').allTextContents();
+    if (computed.length) return h.clean(computed[0]);
+    return h.clean((await this.page.locator('.swagger-ui .servers select').evaluateAll((els) => els.map((e) => e.value)))[0]);
   };
-  for (let i = 0; i < 20 && (await got()) !== want; i += 1) await this.page.waitForTimeout(100);
-  const now = await got();
-  if (now !== want) throw friendly({ message: `The computed server address is "${now}", not "${want}".`, hint: 'Choose the server and set its variables first.' });
+  const { ok, value: now } = await h.lookAgain(this, got, (v) => v === want);
+  if (!ok) throw friendly({ message: `The computed server address is "${now}", not "${want}".`, hint: 'Choose the server and set its variables first.' });
 });
 
 /**
@@ -308,8 +308,9 @@ When(/^(?:I|we) filter the operations by "([^"]*)"$/, async function (words) {
   await h.ready(this);
   const input = this.page.locator('.swagger-ui .operation-filter-input').first();
   if (!(await input.count())) throw friendly({ message: 'The docs page has no operations filter.', hint: 'The page is set up without it (`filter: true` turns it on, or `?filter=` in the address when the page reads its settings from there).' });
-  await input.fill(words);
-  await this.page.waitForTimeout(50);
+  await fillLocator(this.page, input, words, 'Filter by tag or path');
+  // The list narrows as the page takes the words: let it settle (webship-js's smart wait), then check it is drawn.
+  await this.smartSettle();
   await h.ready(this);
 });
 
@@ -325,12 +326,8 @@ When(/^(?:I|we) filter the operations by "([^"]*)"$/, async function (words) {
 Then(/^the API docs should list (\d+) operations?$/, async function (want) {
   await h.ready(this);
   const n = Number(want);
-  let got = -1;
-  for (let i = 0; i < 30; i += 1) {
-    got = await this.page.locator('.swagger-ui .opblock').count();
-    if (got === n) return;
-    await this.page.waitForTimeout(100);
-  }
+  const { ok, value: got } = await h.lookAgain(this, () => this.page.locator('.swagger-ui .opblock').count(), (c) => c === n);
+  if (ok) return;
   const ops = (await h.drawnOperations(this)).map(h.label);
   throw friendly({ message: `The API docs list ${got} operation(s), not ${n}.`, hint: `They list ${h.listed(ops)}${await h.filterNote(this)}. A long description is drawn a window at a time: count on a short one.` });
 });
@@ -355,15 +352,12 @@ async function tag(world, name) {
  */
 Then(/^the tag "([^"]*)" should (not )?be listed$/, async function (name, not) {
   await h.ready(this);
-  let all = [];
-  let there = false;
-  // The filter narrows the list a moment after typing: look again for a short while.
-  for (let i = 0; i < 20; i += 1) {
-    all = await this.page.locator('.swagger-ui .opblock-tag').evaluateAll((els) => els.map((e) => e.getAttribute('data-tag') || ''));
-    there = all.some((t) => h.same(t, name));
-    if (there !== Boolean(not)) return;
-    await this.page.waitForTimeout(100);
-  }
+  // The filter narrows the list a moment after typing: look again for the lookup length.
+  const read = () => this.page.locator('.swagger-ui .opblock-tag').evaluateAll((els) => els.map((e) => e.getAttribute('data-tag') || ''));
+  const { ok, value } = await h.lookAgain(this, read, (tags) => tags.some((t) => h.same(t, name)) !== Boolean(not));
+  if (ok) return;
+  const all = value || [];
+  const there = all.some((t) => h.same(t, name));
   if (!not && !there) throw friendly({ message: `The API docs show no tag "${name}".`, hint: `They show ${h.listed(all)}${await h.filterNote(this)}.` });
   if (not && there) throw friendly({ message: `The API docs show the tag "${name}".`, hint: `They show ${h.listed(all)}${await h.filterNote(this)}.` });
 });
@@ -380,7 +374,7 @@ Then(/^the tag "([^"]*)" should (not )?be listed$/, async function (name, not) {
 When(/^(?:I|we) (expand|collapse) the tag "([^"]*)"$/, async function (how, name) {
   const heading = await tag(this, name);
   const open = (await heading.getAttribute('data-is-open')) === 'true';
-  if (open !== (how === 'expand')) await heading.click();
+  if (open !== (how === 'expand')) await clickLocator(this.page, heading, `the tag "${name}"`, { world: this });
   try {
     await this.page.locator(`.swagger-ui .opblock-tag[data-tag=${h.quoted(await heading.getAttribute('data-tag'))}][data-is-open="${how === 'expand'}"]`).first()
       .waitFor({ state: 'attached', timeout: h.waitFor(this) });
@@ -419,11 +413,7 @@ Then(/^the tag "([^"]*)" should be (expanded|collapsed)$/, async function (name,
 Then(/^the deep link should be "([^"]*)"$/, async function (want) {
   await h.ready(this);
   const norm = (x) => decodeURIComponent(String(x || '').replace(/^#?/, '#'));
-  let got = '';
-  for (let i = 0; i < 30; i += 1) {
-    got = await this.page.evaluate(() => window.location.hash);
-    if (norm(got) === norm(want)) return;
-    await this.page.waitForTimeout(100);
-  }
+  const { ok, value: got } = await h.lookAgain(this, () => this.page.evaluate(() => window.location.hash), (hash) => norm(hash) === norm(want));
+  if (ok) return;
   throw friendly({ message: `The deep link is "${norm(got) || '(none)'}", not "${norm(want)}".`, hint: 'Expanding an operation or a tag sets it only on a page with deep links on (`deepLinking: true`).' });
 });

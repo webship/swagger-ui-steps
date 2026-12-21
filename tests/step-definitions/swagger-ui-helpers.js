@@ -14,7 +14,9 @@
 //     scrolling the page, as a person does;
 //   - "the operation" of a scenario is the last one a step expanded or tried out.
 
-const { friendly } = require('webship-js/tests/step-definitions/webship');
+const {
+  friendly, isTimeout, waitBudget, eventually, clickLocator,
+} = require('webship-js/tests/step-definitions/webship');
 
 // ---------------------------------------------------------------------------
 // Text
@@ -59,10 +61,44 @@ const quoted = (v) => JSON.stringify(String(v));
 // Settings
 // ---------------------------------------------------------------------------
 
-/** How long a step waits for the docs page (milliseconds): worldParameters.apiDocs.wait seconds, 20 by default. */
+/**
+ * How long a step waits for the docs page, a response or a dialog (milliseconds): worldParameters.apiDocs.wait
+ * seconds when set, else webship-js's `waitBudget(world, 'page')` (`WEBSHIP_WAIT_PAGE`, then
+ * `worldParameters.timeouts.page`, 30 seconds by default).
+ */
 function waitFor(world) {
   const s = (world.parameters && world.parameters.apiDocs) || {};
-  return Number(s.wait || 20) * 1000;
+  const seconds = Number(s.wait);
+  return seconds > 0 ? seconds * 1000 : waitBudget(world, 'page');
+}
+
+/**
+ * How long a step looks again for something that follows at once (the filter narrowing the list, the error box, the
+ * deep link): webship-js's `waitBudget(world, 'lookup')` (`WEBSHIP_WAIT_LOOKUP`, then
+ * `worldParameters.timeouts.lookup`, 5 seconds by default).
+ */
+function lookup(world) {
+  return waitBudget(world, 'lookup');
+}
+
+/**
+ * Reads `read` again (webship-js's `eventually`) until `test` holds for what it gives, at most `timeout` ms (the lookup
+ * length by default). Returns { ok, value }: the step then fails in its own words with the last value read. A read
+ * must not wait for an element: it runs inside the wait.
+ */
+async function lookAgain(world, read, test, timeout) {
+  let value;
+  try {
+    await eventually(world, async () => { value = await read(); return value; }, test, { timeout: timeout || lookup(world) });
+    return { ok: true, value };
+  } catch (err) {
+    return { ok: false, value };
+  }
+}
+
+/** A wait whose running out is not a failure (the step checks what it needs next); any other error is. */
+function timeoutIsFine(err) {
+  if (!isTimeout(err)) throw err;
 }
 
 /** The address of the docs page: worldParameters.apiDocs.path (default "/") on the launch URL. */
@@ -105,11 +141,12 @@ async function ready(world) {
 
 /** The title of the API now shown, without its version marks. */
 async function title(world) {
-  return world.page.locator('.swagger-ui .info .title').first().evaluate((h) => {
+  const all = await world.page.locator('.swagger-ui .info .title').evaluateAll((hs) => hs.map((h) => {
     const copy = h.cloneNode(true);
     copy.querySelectorAll('span, small').forEach((s) => s.remove());
     return copy.textContent;
-  }).then(clean).catch(() => '');
+  }));
+  return clean(all[0]);
 }
 
 /** The operations drawn now: { method, path, summary, id, open, deprecated, locked }. */
@@ -161,12 +198,13 @@ async function operation(world, name) {
     const start = await page.evaluate(() => window.scrollY);
     await page.evaluate(() => window.scrollTo(0, 0));
     for (let n = 0; n < 200 && i < 0; n += 1) {
-      const moved = await page.evaluate(() => {
+      // A screen down, then the page's own next two frames: the window of operations it draws for that place.
+      const moved = await page.evaluate(async () => {
         const before = window.scrollY;
         window.scrollBy(0, Math.max(400, window.innerHeight * 0.8));
+        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
         return window.scrollY !== before;
       });
-      await page.waitForTimeout(60);
       ({ ops, i } = await find());
       ops.forEach((o) => seen.set(label(o), o));
       if (!moved) break;
@@ -181,13 +219,14 @@ async function operation(world, name) {
     });
   }
   const op = page.locator('.swagger-ui .opblock').nth(i);
-  await op.scrollIntoViewIfNeeded().catch(() => {});
+  await op.scrollIntoViewIfNeeded();
   return { op, info: ops[i] };
 }
 
 /** ", and the filter holds "x"" when the operations filter has words in it. */
 async function filterNote(world) {
-  const value = await world.page.locator('.swagger-ui .operation-filter-input').first().inputValue().catch(() => '');
+  const values = await world.page.locator('.swagger-ui .operation-filter-input').evaluateAll((els) => els.map((e) => e.value));
+  const value = values[0] || '';
   return value ? `, and the filter box holds "${value}"` : '';
 }
 
@@ -195,7 +234,7 @@ async function filterNote(world) {
 async function expand(world, name) {
   const { op, info } = await operation(world, name);
   if (!info.open) {
-    await op.locator('.opblock-summary-control, .opblock-summary').first().click();
+    await clickLocator(world.page, op.locator('.opblock-summary-control, .opblock-summary').first(), `the summary line of ${label(info)}`, { world });
   }
   try {
     await op.locator('.opblock-body').first().waitFor({ state: 'visible', timeout: waitFor(world) });
@@ -217,11 +256,13 @@ async function current(world) {
 /** Opens Try it out on an open operation (when not on already). */
 async function tryOut(world, op) {
   const button = op.locator('.try-out__btn').first();
-  await button.waitFor({ state: 'visible', timeout: Math.min(waitFor(world), 5000) }).catch(() => {});
-  if (!(await button.count())) {
+  try {
+    await button.waitFor({ state: 'visible', timeout: lookup(world) });
+  } catch (err) {
+    if (!isTimeout(err)) throw err;
     throw friendly({ message: `The operation "${world.apiDocsOperation}" offers no "Try it out".`, hint: 'The page may have Try it out turned off (supportedSubmitMethods), or its server may not be reachable from the page.' });
   }
-  if (!(await button.evaluate((b) => b.classList.contains('cancel')))) await button.click();
+  if (!(await button.evaluate((b) => b.classList.contains('cancel')))) await clickLocator(world.page, button, 'Try it out', { world });
   await op.locator('.execute-wrapper .execute, .btn.execute').first().waitFor({ state: 'visible', timeout: waitFor(world) });
 }
 
@@ -282,6 +323,9 @@ module.exports = {
   excerpt,
   quoted,
   waitFor,
+  lookup,
+  lookAgain,
+  timeoutIsFine,
   docsUrl,
   account,
   ready,
