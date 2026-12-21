@@ -6,7 +6,7 @@
 // (`.model-container`, a property row with a star). A schema is expanded the way a person does, by its name.
 
 const { When, Then } = require('@cucumber/cucumber');
-const { friendly } = require('webship-js/tests/step-definitions/webship');
+const { friendly, clickLocator } = require('webship-js/tests/step-definitions/webship');
 const h = require('./swagger-ui-helpers');
 
 const SECTION = '.swagger-ui section.models';
@@ -17,8 +17,10 @@ async function schemas(world) {
   const section = world.page.locator(SECTION).first();
   if (!(await section.count())) throw friendly({ message: 'The docs page shows no Schemas section.', hint: 'The API description has no components.schemas (definitions), or the page hides them (defaultModelsExpandDepth: -1).' });
   const control = section.locator('.models-control').first();
-  if ((await control.getAttribute('aria-expanded').catch(() => 'true')) === 'false') await control.click();
-  await section.locator('[data-json-schema-level="0"], .model-container').first().waitFor({ state: 'attached', timeout: h.waitFor(world) }).catch(() => {});
+  const expanded = await section.locator('.models-control').evaluateAll((els) => els.map((e) => e.getAttribute('aria-expanded')));
+  if (expanded[0] === 'false') await clickLocator(world.page, control, 'Schemas', { world });
+  // A section with no schema draws none: running out of time here is not a failure, the step reads what is there.
+  await section.locator('[data-json-schema-level="0"], .model-container').first().waitFor({ state: 'attached', timeout: h.waitFor(world) }).catch(h.timeoutIsFine);
   return section.evaluate((s) => [
     ...[...s.querySelectorAll('article[data-json-schema-level="0"]')].map((a) => ({
       name: (a.querySelector('.json-schema-2020-12__title') || {}).textContent || '',
@@ -48,10 +50,11 @@ async function schema(world, name) {
 async function expandSchema(world, name) {
   const s = await schema(world, name);
   if (!s.open) {
-    await s.block.locator(s.kind === 'json' ? '.json-schema-2020-12-accordion' : '.model-box-control').first().click();
+    await clickLocator(world.page, s.block.locator(s.kind === 'json' ? '.json-schema-2020-12-accordion' : '.model-box-control').first(), `the schema "${s.name}"`, { world });
   }
   const props = s.kind === 'json' ? '.json-schema-2020-12-property, .json-schema-2020-12-body' : 'tr.property-row, .inner-object, .prop-enum, .model';
-  await s.block.locator(props).first().waitFor({ state: 'attached', timeout: h.waitFor(world) }).catch(() => {});
+  // A schema with no properties draws none: running out of time here is not a failure, the step reads what is there.
+  await s.block.locator(props).first().waitFor({ state: 'attached', timeout: h.waitFor(world) }).catch(h.timeoutIsFine);
   return s;
 }
 
@@ -67,8 +70,8 @@ async function properties(world, s) {
       }));
     });
   }
-  // A model box draws its rows a moment after it opens.
-  for (let i = 0; i < 20 && !(await s.block.locator('tr.property-row').count()); i += 1) await world.page.waitForTimeout(100);
+  // A model box draws its rows a moment after it opens: look again for the lookup length (none drawn: the step says so).
+  await h.lookAgain(world, () => s.block.locator('tr.property-row').count(), (n) => n > 0);
   return s.block.locator(':scope > .model-box tr.property-row, :scope > span > .model-box tr.property-row').evaluateAll((rows) => rows.map((r) => {
     const td = r.querySelector('td');
     const copy = td.cloneNode(true);
@@ -91,6 +94,7 @@ Then(/^the schema "([^"]*)" should (not )?be listed$/, async function (name, not
     await schema(this, name);
     return;
   }
+  // No Schemas section at all lists no schema either: its failure is not this step's.
   const all = await schemas(this).catch(() => []);
   if (all.some((x) => h.same(x.name, name))) throw friendly({ message: `The Schemas section lists the schema "${name}".`, hint: `It lists ${h.listed(all.map((x) => x.name))}. Is the right API definition chosen?` });
 });
@@ -110,7 +114,7 @@ When(/^(?:I|we) (expand|collapse) the schema "([^"]*)"$/, async function (how, n
     return;
   }
   const s = await schema(this, name);
-  if (s.open) await s.block.locator(s.kind === 'json' ? '.json-schema-2020-12-accordion' : '.model-box-control').first().click();
+  if (s.open) await clickLocator(this.page, s.block.locator(s.kind === 'json' ? '.json-schema-2020-12-accordion' : '.model-box-control').first(), `the schema "${s.name}"`, { world: this });
 });
 
 /**

@@ -9,7 +9,7 @@
 // A step that opens the dialog closes it again, unless the scenario opened it itself.
 
 const { When, Then } = require('@cucumber/cucumber');
-const { friendly } = require('webship-js/tests/step-definitions/webship');
+const { friendly, clickLocator, fillLocator } = require('webship-js/tests/step-definitions/webship');
 const h = require('./swagger-ui-helpers');
 
 const DIALOG = '.swagger-ui .dialog-ux .modal-ux';
@@ -23,7 +23,7 @@ async function openDialog(world) {
   if (await dialogOpen(world)) return false;
   const button = world.page.locator('.swagger-ui .auth-wrapper .authorize').first();
   if (!(await button.count())) throw friendly({ message: 'The docs page has no "Authorize" button.', hint: 'The API description declares no security schemes (components.securitySchemes), or the page is set up to hide them.' });
-  await button.click();
+  await clickLocator(world.page, button, 'Authorize', { world });
   try {
     await world.page.locator(`${DIALOG} .auth-container`).first().waitFor({ state: 'visible', timeout: h.waitFor(world) });
   } catch (err) {
@@ -34,7 +34,7 @@ async function openDialog(world) {
 
 async function closeDialog(world) {
   if (!(await dialogOpen(world))) return;
-  await world.page.locator(`${DIALOG} .close-modal`).first().click();
+  await clickLocator(world.page, world.page.locator(`${DIALOG} .close-modal`).first(), 'Close', { world });
   await world.page.locator(DIALOG).first().waitFor({ state: 'detached', timeout: h.waitFor(world) });
 }
 
@@ -66,24 +66,24 @@ async function authorize(world, name, credentials) {
   const opened = await openDialog(world);
   const s = await scheme(world, name);
   if (s.authorized) {
-    await s.block.locator('button[aria-label="Remove authorization"], button:has-text("Logout")').first().click();
+    await clickLocator(world.page, s.block.locator('button[aria-label="Remove authorization"], button:has-text("Logout")').first(), 'Logout', { world });
   }
   const s2 = await scheme(world, name);
   if (s2.kind === 'basic') {
     if (credentials.username === undefined) throw friendly({ message: `The scheme "${s2.label}" takes a username and a password, not one value.`, hint: `\`When I authorize "${s2.label}" with the username "..." and the password "..."\`, or \`as "<handle>"\`.` });
-    await s2.block.locator('input[name=username], #auth-basic-username').first().fill(credentials.username);
-    await s2.block.locator('input[name=password], #auth-basic-password').first().fill(credentials.password);
+    await fillLocator(world.page, s2.block.locator('input[name=username], #auth-basic-username').first(), credentials.username, 'Username');
+    await fillLocator(world.page, s2.block.locator('input[name=password], #auth-basic-password').first(), credentials.password, 'Password');
   } else if (s2.kind === 'apiKey' || s2.kind === 'bearer') {
     if (credentials.value === undefined) throw friendly({ message: `The scheme "${s2.label}" takes one value (${s2.kind === 'apiKey' ? 'an API key' : 'a token'}), not a username and a password.`, hint: `\`When I authorize "${s2.label}" with the value "..."\`.` });
-    await s2.block.locator('input[type=text], input:not([type])').first().fill(credentials.value);
+    await fillLocator(world.page, s2.block.locator('input[type=text], input:not([type])').first(), credentials.value, 'Value');
   } else {
     throw friendly({ message: `The scheme "${s2.label}" is not one these steps fill (${s2.kind}).`, hint: 'They fill API keys, bearer tokens and basic auth; an OAuth2 flow signs in on the provider\'s own page.' });
   }
-  await s2.block.locator('button.authorize, button[aria-label="Apply credentials"]').first().click();
+  await clickLocator(world.page, s2.block.locator('button.authorize, button[aria-label="Apply credentials"]').first(), 'Authorize', { world });
   try {
     await s2.block.locator('button[aria-label="Remove authorization"]').first().waitFor({ state: 'visible', timeout: h.waitFor(world) });
   } catch (err) {
-    const errors = await s2.block.locator('.errors').innerText().catch(() => '');
+    const errors = (await s2.block.locator('.errors').allInnerTexts()).join(' ');
     throw friendly({ message: `The scheme "${s2.label}" was not authorized.`, cause: err, hint: errors ? `The dialog says: ${h.excerpt(errors)}` : 'Was a value typed?' });
   }
   if (opened) await closeDialog(world);
@@ -191,7 +191,7 @@ When(/^(?:I|we) log out of "([^"]*)"$/, async function (name) {
     if (opened) await closeDialog(this);
     throw friendly({ message: `The scheme "${s.label}" is not authorized; there is nothing to log out of.`, hint: `Authorize it first: \`When I authorize "${s.label}" as "..."\`.` });
   }
-  await s.block.locator('button[aria-label="Remove authorization"]').first().click();
+  await clickLocator(this.page, s.block.locator('button[aria-label="Remove authorization"]').first(), 'Logout', { world: this });
   await s.block.locator('button[aria-label="Apply credentials"], button.authorize').first().waitFor({ state: 'visible', timeout: h.waitFor(this) });
   if (opened) await closeDialog(this);
 });
@@ -225,8 +225,8 @@ Then(/^the scheme "([^"]*)" should (not )?be authorized$/, async function (name,
  */
 Then(/^the Authorize button should show (a closed|an open) lock$/, async function (want) {
   await h.ready(this);
-  const cls = await this.page.locator('.swagger-ui .auth-wrapper .authorize').first().getAttribute('class').catch(() => null);
-  if (cls === null) throw friendly({ message: 'The docs page has no "Authorize" button.', hint: 'The API description declares no security schemes.' });
+  const cls = (await this.page.locator('.swagger-ui .auth-wrapper .authorize').evaluateAll((els) => els.map((e) => e.getAttribute('class') || '')))[0];
+  if (cls === undefined) throw friendly({ message: 'The docs page has no "Authorize" button.', hint: 'The API description declares no security schemes.' });
   const got = /\bunlocked\b/.test(cls) ? 'an open' : /\blocked\b/.test(cls) ? 'a closed' : 'no';
   if (got !== want) throw friendly({ message: `The Authorize button shows ${got} lock, not ${want} lock.`, hint: want === 'a closed' ? 'Authorize a scheme first.' : 'Log out of every scheme first.' });
 });

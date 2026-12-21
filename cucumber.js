@@ -84,6 +84,10 @@ module.exports = {
         path: process.env.API_DOCS_PATH || '/',
         wait: Number(process.env.API_DOCS_WAIT || 20),
       },
+      // The ceilings of webship-js's waitBudget, in ms (WEBSHIP_WAIT_LOOKUP, _STEP and _PAGE win): lookup is how long a
+      // step looks again for what follows at once (the filter, the error box, the deep link), and how long a click or
+      // a field is looked for; page is the wait for the docs page, a response or a dialog when apiDocs.wait is unset.
+      timeouts: { lookup: 5000, step: 10000, page: 30000 },
       // Video of the browser: 'off', 'on', 'on-failure' or 'tag' (scenarios tagged @video; @no-video opts out).
       video: { mode: process.env.WEBSHIP_VIDEO || 'off', dir: './videos', size: { width: 1280, height: 720 }, filenamePattern: '{datetime}.{feature_file}.{scenario}.{status}.{ext}' },
       // JavaScript errors the page raises: 'warn' reports them, 'fail' fails the scenario, 'off' ignores them;

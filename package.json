@@ -1,6 +1,6 @@
 {
   "name": "@webship-js/swagger-ui-steps",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "Cucumber step definitions for the API docs page most OpenAPI services serve (Swagger UI), a plugin for webship-js (Playwright and Cucumber): the definition menu and the address box, the operations by tag and the filter, expanding an operation, Try it out with parameters and a request body, Execute and the response code, body and headers, Authorize with an API key, a bearer token or a username and password, and logout, the schemas, the server menu and its variables, and deep links. It adds the docs page side to webship-js's own API steps.",
   "main": "tests/step-definitions/swagger-ui-defaults.js",
   "files": [
@@ -11,6 +11,7 @@
     "site/package.json",
     "site/openapi/",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE"
   ],
   "scripts": {
@@ -66,12 +67,12 @@
     "node": ">= 24.0"
   },
   "peerDependencies": {
-    "webship-js": "^2.0.21"
+    "webship-js": "^2.0.22"
   },
   "devDependencies": {
     "swagger-ui-dist": "^5.36.0",
     "tsx": "^4.23.0",
-    "webship-js": "^2.0.21"
+    "webship-js": "^2.0.22"
   },
   "overrides": {
     "@cucumber/cucumber": "^12"
